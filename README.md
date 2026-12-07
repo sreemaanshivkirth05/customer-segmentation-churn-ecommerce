@@ -29,7 +29,7 @@ Contacting the riskiest 30% of customers reaches half of everyone who will actua
 
 ## The finding that matters most
 
-**An earlier version of this project reported ROC-AUC 0.975. That number was meaningless, and this repository documents why.**
+**The first version of this analysis scored ROC-AUC 0.975. It was wrong, and working out why is the most useful thing in this repository.**
 
 The churn label had been defined as:
 
@@ -58,7 +58,8 @@ An AUC of 1.000 from one raw feature is the signature of a target that contains 
 The leak is now caught automatically rather than by inspection:
 - `tests/test_pipeline.py::test_no_feature_reconstructs_the_label` fails the build if any feature correlates above 0.80 with the target
 - `tests/test_pipeline.py::test_features_never_see_the_outcome_window` deletes every post-snapshot transaction and asserts that **no feature value changes**
-- `sql/06_modeling_dataset.sql` raises a PostgreSQL exception on the same condition
+- `sql/06_modeling_dataset.sql` raises a PostgreSQL exception if any feature correlates above 0.95 with the target
+- `src/features.py` asserts the feature window never crosses the snapshot, and `src/labels.py` refuses a horizon that runs past the end of the data
 
 ---
 
