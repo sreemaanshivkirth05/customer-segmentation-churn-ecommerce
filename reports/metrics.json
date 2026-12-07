@@ -1,0 +1,124 @@
+{
+  "snapshot_date": "2011-06-09",
+  "outcome_window_end": "2011-12-08",
+  "churn_horizon_days": 182,
+  "customers": 4335,
+  "churn_rate": 0.4293,
+  "best_model": "Random Forest",
+  "models": [
+    {
+      "model": "Random Forest",
+      "cv_roc_auc_mean": 0.7843,
+      "cv_roc_auc_std": 0.0263,
+      "test_roc_auc": 0.8026,
+      "test_pr_auc": 0.7226,
+      "precision_churn": 0.6348,
+      "recall_churn": 0.7849,
+      "f1_churn": 0.7019,
+      "brier": 0.1802
+    },
+    {
+      "model": "Gradient Boosting",
+      "cv_roc_auc_mean": 0.781,
+      "cv_roc_auc_std": 0.0241,
+      "test_roc_auc": 0.8017,
+      "test_pr_auc": 0.7265,
+      "precision_churn": 0.6667,
+      "recall_churn": 0.7226,
+      "f1_churn": 0.6935,
+      "brier": 0.1783
+    },
+    {
+      "model": "Logistic Regression",
+      "cv_roc_auc_mean": 0.7789,
+      "cv_roc_auc_std": 0.0235,
+      "test_roc_auc": 0.7923,
+      "test_pr_auc": 0.7143,
+      "precision_churn": 0.6351,
+      "recall_churn": 0.7935,
+      "f1_churn": 0.7055,
+      "brier": 0.1863
+    }
+  ],
+  "baselines": {
+    "Recency ranking (no model)": {
+      "roc_auc": 0.7433,
+      "pr_auc": 0.6737
+    },
+    "90-day silence rule": {
+      "precision": 0.5986,
+      "recall": 0.7505,
+      "f1": 0.666
+    }
+  },
+  "out_of_time": {
+    "train_snapshot": "2011-03-09",
+    "score_snapshot": "2011-06-09",
+    "roc_auc": 0.7932
+  },
+  "leakage_demo": {
+    "circular_label_roc_auc": 0.9897,
+    "forward_label_roc_auc": 0.8026
+  },
+  "out_of_fold_roc_auc": 0.7908,
+  "top_decile_churn_rate": 0.7765,
+  "top_decile_lift": 1.809,
+  "top_3_features": [
+    "recency_days",
+    "std_days_between_purchases",
+    "spend_last_90d"
+  ],
+  "risk_value_spearman": -0.822,
+  "riskiest_decile_pct_of_revenue": 1.0,
+  "safest_decile_pct_of_revenue": 45.0,
+  "targeting_strategies": [
+    {
+      "strategy": "Risk only",
+      "customers_contacted": 867,
+      "churners_reached": 633,
+      "churners_reached_pct": 34.01,
+      "revenue_at_risk_reached": 105890.89,
+      "expected_revenue_retained": 10589.09,
+      "vs_best_pct": 20.28
+    },
+    {
+      "strategy": "Value only",
+      "customers_contacted": 867,
+      "churners_reached": 120,
+      "churners_reached_pct": 6.45,
+      "revenue_at_risk_reached": 375964.45,
+      "expected_revenue_retained": 37596.45,
+      "vs_best_pct": 72.01
+    },
+    {
+      "strategy": "Risk x value (expected loss)",
+      "customers_contacted": 867,
+      "churners_reached": 362,
+      "churners_reached_pct": 19.45,
+      "revenue_at_risk_reached": 522131.24,
+      "expected_revenue_retained": 52213.12,
+      "vs_best_pct": 100.0
+    }
+  ],
+  "churners_reached_at_30pct": 49.9,
+  "campaign_best_roi_depth": {
+    "targeted_pct": 0.7,
+    "customers_contacted": 3034.0,
+    "churners_reached": 1714.0,
+    "churners_reached_pct": 92.1,
+    "campaign_cost": 15170.0,
+    "expected_revenue_retained": 80468.12,
+    "net_value": 65298.12,
+    "roi": 4.3
+  },
+  "campaign_best_value_depth": {
+    "targeted_pct": 1.0,
+    "customers_contacted": 4335.0,
+    "churners_reached": 1861.0,
+    "churners_reached_pct": 100.0,
+    "campaign_cost": 21675.0,
+    "expected_revenue_retained": 98870.27,
+    "net_value": 77195.27,
+    "roi": 3.56
+  }
+}

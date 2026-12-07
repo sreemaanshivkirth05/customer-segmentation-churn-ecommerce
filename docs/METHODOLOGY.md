@@ -1,0 +1,173 @@
+# Methodology
+
+Why the project is built the way it is. Each section records a decision, the alternatives, and what the decision costs.
+
+---
+
+## 1. Defining churn
+
+There is no cancellation event in this dataset — nobody closes an account. Churn has to be inferred from silence, which means choosing three things.
+
+### Snapshot date: 2011-06-09
+
+Features come from before this date, the label from after it. One date, declared once (`pipeline_params` in SQL, `config.SNAPSHOT_DATE` in Python).
+
+### Horizon: 182 days
+
+A customer is churned if they place no order in the 182 days after the snapshot.
+
+The constraint is arithmetic, not preference. The data ends 2011-12-09:
+
+| Snapshot | Horizon | Window ends | Usable |
+|---|---|---|---|
+| 2011-06-09 | 90d | 2011-09-07 | yes |
+| **2011-06-09** | **182d** | **2011-12-08** | **yes — by one day** |
+| 2011-09-09 | 182d | 2012-03-09 | no — right-censored |
+
+182 days from 2011-06-09 is the longest honest horizon available. Anything beyond it labels customers as churned because the dataset stops, not because they left. `labels.build_churn_labels` raises rather than allowing it; `sql/03_data_quality_checks.sql` raises the equivalent exception.
+
+A shorter horizon (90 days) was considered. It produces a 64% churn rate, because ordering gaps of 90+ days are common for this retailer. Six months separates genuine lapse from a normal gap more cleanly.
+
+### Cohort: active within 365 days before the snapshot
+
+4,335 of 5,878 identifiable customers. Excluded customers last ordered over a year before the snapshot — they are already gone, predicting it is trivial, and no retention campaign would target them. Including them would inflate ROC-AUC while making the model less useful.
+
+---
+
+## 2. Why the original label was wrong
+
+The first version defined:
+
+```sql
+churn_flag = CASE WHEN recency >= PERCENTILE_CONT(0.70) WITHIN GROUP (ORDER BY recency)
+                  THEN 1 ELSE 0 END
+```
+
+Three separate problems:
+
+**It is circular.** The target is a threshold on `recency`, a model input. `recency_days` alone achieves ROC-AUC **1.000** against this label.
+
+**Removing `recency` does not help.** Both `recency` and `tenure_days` were measured from one fixed date, so `tenure ≈ recency + active span`. With `recency` dropped, the models still reached 0.990. This is why `tenure_days` emerged as the top "churn driver" at 0.43 importance — a result with no business meaning that should have prompted a second look.
+
+**It fixes the churn rate by construction.** A 70th-percentile cut guarantees exactly 30% churn whatever the data says. The actual rate is 42.9%.
+
+**How it is prevented now:**
+
+| Guard | Location |
+|---|---|
+| No feature may correlate >0.80 with the target | `tests/test_pipeline.py` |
+| Deleting post-snapshot transactions must not change any feature | `tests/test_pipeline.py` |
+| Feature window asserted below the snapshot | `src/features.py` |
+| PostgreSQL exception on high feature–label correlation | `sql/06_modeling_dataset.sql` |
+| Horizon past the data end raises | `src/labels.py`, `sql/03_data_quality_checks.sql` |
+
+---
+
+## 3. Cleaning
+
+Two cleaned tables, because one cannot serve both purposes.
+
+| Table | Contents | Used for |
+|---|---|---|
+| `sales_lines` | completed purchases only | every spend, frequency, recency feature |
+| `all_lines` | purchases **and** cancellations/returns | return-behaviour features only |
+
+The original pipeline computed `return_rate` from a table that had already excluded cancellations — the numerator was filtered out before being counted.
+
+**Rows without `customer_id` are dropped** (22.8%). They cannot be tracked over time. This is a coverage limitation, not a cleaning win, and it is stated in the README rather than buried.
+
+**Non-product stock codes** (`POST`, `M`, `ADJUST`, `BANK CHARGES`) are left in. They are ~0.3% of lines. Profiled in notebook 01 so the decision is visible.
+
+---
+
+## 4. Features
+
+20 features, all strictly pre-snapshot.
+
+| Group | Features |
+|---|---|
+| RFM | `recency_days`, `frequency`, `monetary` |
+| Relationship shape | `tenure_days`, `avg_order_value`, `product_diversity`, `avg_basket_size`, `active_months` |
+| Rhythm | `avg_days_between_purchases`, `std_days_between_purchases`, `recency_vs_typical_gap` |
+| Momentum | `orders_last_90d`, `orders_prev_90d`, `order_trend_90d`, `spend_last_90d`, `spend_share_last_90d` |
+| Returns | `return_count`, `return_rate`, `has_returned` |
+| Geography | `is_uk` |
+
+### Three decisions worth recording
+
+**Gaps are measured between distinct order *dates*, not transaction lines.** The original SQL used `LAG` over transaction lines, so a 40-line invoice contributed 39 gaps of zero days and dragged nearly every customer's average gap toward zero. `test_gaps_are_measured_between_order_dates_not_lines` asserts the median stays above 1 day.
+
+**`recency_vs_typical_gap` normalises recency by the customer's own cadence.** Sixty days of silence means nothing for an annual buyer and is alarming for a weekly one. Raw recency cannot express that. Validated independently in `sql/07_analysis_queries.sql`: customers on schedule churn at 25.5%, those overdue at 55%+.
+
+**Single-order customers get `tenure_days` as their gap, not an imputed median.** They have no observable rhythm. Median imputation would invent one; tenure states the truth — this is how long they have been a customer without ordering again.
+
+### A feature that is not a feature
+
+`expected_6m_revenue` exists only for the campaign ROI calculation and is excluded from `FEATURE_COLUMNS`. Recent spend cannot serve as the value proxy: a customer about to churn has near-zero recent spend *by definition*, which prices every at-risk customer at nothing. Historical daily spend rate projected forward is used instead.
+
+---
+
+## 5. Modelling
+
+Logistic Regression (interpretable baseline), Random Forest, Gradient Boosting. All within 0.01 AUC — the signal is in the features, not the algorithm.
+
+**Imputation and scaling live inside the pipeline**, so they are fitted within each CV fold. Fitting a scaler on the full dataset before splitting is a quieter version of the same leakage problem this project exists to fix.
+
+**`class_weight="balanced"`** rather than resampling. At 42.9% the imbalance is mild.
+
+### Validation, in increasing order of strictness
+
+| Method | Result |
+|---|---|
+| Single 75/25 split | 0.803 |
+| 5-fold cross-validation | 0.784 ± 0.026 |
+| Out-of-fold over all 4,335 customers | 0.791 |
+| **Out-of-time: train Mar snapshot, score Jun** | **0.793** |
+
+Out-of-time is the one that matters. A leaking model collapses under it, because the leak is specific to the period it was fitted on.
+
+### Baselines
+
+Reported alongside, because a model that does not beat the no-model rule is not worth deploying:
+
+| Approach | ROC-AUC |
+|---|---|
+| Rank by recency (one SQL query) | 0.743 |
+| **Random Forest** | **0.803** |
+
+Six points of AUC. Real, modest, and defensible — unlike 0.975.
+
+---
+
+## 6. Evaluation
+
+**Permutation importance, not impurity importance.** Impurity importance is biased toward high-cardinality continuous features and would overstate `monetary` and `product_diversity`.
+
+Individual drops are small (largest ≈ 0.011) because the features are correlated. Permutation importance measures *unique* contribution; shuffling `recency_days` alone barely hurts while four related features remain. The ordering is informative, the magnitudes are not additive, and the README says so.
+
+**Calibration is checked** because the campaign arithmetic multiplies predicted probabilities by money. Scores that rank correctly but are miscalibrated would invalidate it. Brier 0.180 against an uninformative 0.245.
+
+**Lift and campaign tables use out-of-fold predictions** over all 4,335 customers. A 25% test split gives ~108 customers per decile, where observed rates move several points on sample size alone.
+
+**Cost sensitivity is reported in full.** At £5 per contact, contacting everyone is also profitable — the model improves efficiency rather than creating the business case. That is an uncomfortable finding and it is in the README rather than replaced by the most flattering cell.
+
+---
+
+## 7. SQL and Python parity
+
+Both implementations are written independently and produce identical output: 4,335 rows, every feature agreeing to within rounding. `test_matches_sql_output_if_present` enforces it.
+
+This caught a real bug. Python computed recency from raw timestamps (`snapshot - last_purchase`), which floored a purchase made at 14:30 the previous day to **0 days** of recency. SQL used date arithmetic and returned 1. Every row was off by one, and the error propagated into `tenure_days`, `avg_days_between_purchases` and `expected_6m_revenue`. Both now use whole calendar days.
+
+---
+
+## 8. Known limitations
+
+| Limitation | Effect |
+|---|---|
+| 22.8% of transactions are anonymous | A fifth of the business is invisible to the model |
+| Single snapshot | One season only; multiple snapshots would generalise better |
+| Inactivity-based churn | A customer returning on day 183 is mislabelled |
+| Predicts churn, not persuadability | Some high-risk customers leave regardless; offers are wasted on them — an uplift problem |
+| Campaign figures rest on stated assumptions | Contact cost, 10% save rate and value proxy are editable in `config.py`; sensitivity table shows how conclusions move |
+| 2010–2011 UK gift retailer | Behaviour will not transfer unchanged to other categories |
