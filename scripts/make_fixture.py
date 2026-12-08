@@ -86,8 +86,12 @@ def main() -> int:
     out["customer_id"] = out["customer_id"].astype("Int64")
 
     TARGET.parent.mkdir(parents=True, exist_ok=True)
+    # mtime=0 so the gzip header carries no timestamp and the file is
+    # byte-reproducible. Without it every regeneration produces different
+    # bytes and the CI check that the fixture still matches would fail on
+    # every run for no reason.
     out.to_csv(TARGET, index=False, date_format="%Y-%m-%d %H:%M:%S",
-               compression="gzip")
+               compression={"method": "gzip", "mtime": 0})
 
     print(f"rows       : {len(out):,}")
     print(f"customers  : {out['customer_id'].nunique():,}")
