@@ -22,11 +22,12 @@ Filter 4,335 customers by segment and risk, drag the campaign assumptions and wa
 | | |
 |---|---|
 | Cohort | 4,335 customers active in the year before the snapshot |
-| Churn rate | **42.9%** had not ordered again 182 days later |
+| Churn rate | **43–52% depending on the measurement window** (median 51.5% across 7 snapshots) |
 | Baseline — rank by recency, no model | ROC-AUC 0.743 |
 | **Random Forest** | **ROC-AUC 0.803** · PR-AUC 0.723 · Brier 0.180 |
 | Cross-validated (5-fold) | 0.784 ± 0.026 |
-| **Out-of-time** (train Mar, score Jun) | **0.793** |
+| **Out-of-time** (non-overlapping windows) | **0.784** |
+| Stability across 7 monthly snapshots | 0.780 – 0.796 |
 | Top-decile churn rate | **77.7%** vs 42.9% base — **1.8× lift** |
 | Churners reached by contacting top 30% | **49.9%** |
 | Segmentation churn spread | **59.2pp** between best and worst segment |
@@ -36,7 +37,7 @@ Filter 4,335 customers by segment and risk, drag the campaign assumptions and wa
 
 ---
 
-## Three findings
+## Four findings
 
 ### 1. The first version of this analysis scored 0.975. It was wrong.
 
@@ -56,7 +57,7 @@ Rebuilt with a label measured from transactions **after** the snapshot, the same
 | ROC-AUC | 0.990 | **0.803** |
 | `recency_days` alone, as sole predictor | **AUC 1.000** | AUC 0.730 |
 | Strongest single-feature correlation with target | 0.822 | 0.394 |
-| Survives out-of-time validation | — | **yes, 0.793** |
+| Survives out-of-time validation | — | **yes, 0.784** |
 
 An AUC of 1.000 from one raw feature is the signature of a target containing no information the feature did not already have.
 
@@ -84,7 +85,32 @@ Ranking by **expected revenue at risk** (`churn_probability × expected_6m_reven
 
 **4.9× more revenue retained for the same spend, while reaching fewer churners.** The model that catches the most churners is not the model that saves the most money — which is why the scored output is sorted by `priority_rank`, not by probability.
 
-### 3. The business cannot measure the effect it would need to see
+### 3. The churn rate is not a number — it's a window
+
+Re-running the entire pipeline at every monthly snapshot the data supports:
+
+![Churn rate by snapshot](reports/figures/churn_rate_by_snapshot.png)
+
+The measured churn rate ranges from **43.2% to 52.3%** across seven snapshots. That movement is almost entirely explained by how much of each outcome window falls in the September–November peak — **correlation −0.99**.
+
+The 42.9% this project reports as its headline comes from the single most favourable window available. It is not a property of the business; it is a property of where the window was placed. **Anyone tracking "churn rate" month over month here is reading seasonality and calling it performance.**
+
+What *is* stable is the ranking:
+
+![Backtest stability](reports/figures/backtest_stability_90d.png)
+
+| | |
+|---|---|
+| Refit each period (out-of-fold) | 0.780 – 0.796, median **0.786** |
+| Walk-forward, non-overlapping windows | median **0.786** (7 pairs at the 90-day horizon) |
+| Walk-forward, overlapping windows | median 0.809 — **+0.024 inflated** |
+| Recency ranking, no model | median 0.743 |
+
+**Discrimination survives; calibration does not.** A model trained in December and applied in June still ranks customers correctly, but **over-predicts churn by 7.1 percentage points**. Ranking is unaffected — the ROI arithmetic is not, because it multiplies those probabilities by money. `src/score.py` recalibrates the base rate on every run.
+
+That overlapping-windows row is a mistake this project made and corrected. The out-of-time check originally trained on a snapshot whose outcome window overlapped the scoring window by 90 of 182 days, which inflated the reported AUC from 0.784 to 0.793. `test_out_of_time_windows_do_not_overlap` now fails the build if it recurs.
+
+### 4. The business cannot measure the effect it would need to see
 
 The campaign maths rests on an assumed 10% save rate. [`docs/EXPERIMENT_DESIGN.md`](docs/EXPERIMENT_DESIGN.md) sizes the RCT that would replace that assumption with a measurement — and finds the eligible population of 2,937 supports a **minimum detectable effect of 5.1pp**, while published retention campaigns typically move retention by 2–5pp.
 
@@ -134,6 +160,19 @@ Two things the chart is careful about, and most cohort charts are not:
 - **The December 2009 row is inflated** and is flagged as such. It absorbs every customer already active when the dataset begins, so it is not a true acquisition cohort — the standard left-truncation artefact.
 
 ---
+
+## How this would arrive in a job
+
+The repo is structured as an engagement rather than a notebook dump:
+
+| | |
+|---|---|
+| [`docs/BRIEF.md`](docs/BRIEF.md) | The request as a stakeholder would actually send it — vague, with the diagnosis already assumed — and a written account of what is wrong with it before any analysis starts |
+| [`docs/READOUT.md`](docs/READOUT.md) | The memo back: findings, the recommendation, and the things I told them I could not answer |
+| `python -m src.score --snapshot DATE` | The operational job. Picks a training snapshot whose outcome window closes before the scoring date, recalibrates the base rate, writes the prioritised call list |
+| [`refresh-scores`](.github/workflows/refresh.yml) workflow | Runs that job on a schedule and **fails the build** if the training and scoring windows ever overlap |
+
+The brief and readout are a scenario — the data is real, the company and the people are invented, and both documents say so at the top.
 
 ## How the problem is framed
 
@@ -190,6 +229,8 @@ Importance values are small (largest ≈ 0.011 AUC) because the features are cor
 │   ├── segmentation.py          RFM quintiles + K-means personas
 │   ├── cohorts.py               retention triangle with censoring guards
 │   ├── modeling.py              models, baselines, lift, campaign economics
+│   ├── backtest.py              rolling-origin backtest, walk-forward, PSI drift
+│   ├── score.py                 the operational job: produces the call list
 │   ├── experiment.py            power analysis for the retention RCT
 │   ├── build_dashboard.py       generates the live dashboard
 │   └── run_pipeline.py          one command, end to end
@@ -198,9 +239,11 @@ Importance values are small (largest ≈ 0.011 AUC) because the features are cor
 ├── dashboard/                   live HTML dashboard, Power BI file, build spec
 ├── reports/                     metrics.json, CSV tables, figures
 ├── docs/
+│   ├── BRIEF.md                 the stakeholder request, and what's wrong with it
+│   ├── READOUT.md               the memo back, with the recommendation
 │   ├── METHODOLOGY.md           design decisions and why
 │   └── EXPERIMENT_DESIGN.md     the RCT that would validate the campaign
-└── .github/workflows/           tests · monthly full-pipeline reproduction · Pages deploy
+└── .github/workflows/           tests · full-pipeline reproduction · scoring refresh · Pages
 ```
 
 **The SQL and Python feature pipelines are written independently and produce identical output** — 4,335 rows, every feature agreeing to within rounding. `test_matches_sql_output_if_present` enforces it, so a change to one that is not mirrored in the other fails the suite.
@@ -221,7 +264,10 @@ For the real numbers, download `online_retail_II.xlsx` into `data/raw/` ([source
 ```bash
 python scripts/prepare_raw_csv.py   # xlsx -> csv, both sheets
 python -m src.run_pipeline          # dataset, models, segments, cohorts, metrics, figures
+python -m src.backtest              # 7 monthly snapshots, walk-forward, drift
+python -m src.backtest --horizon 90 --suffix _90d   # more non-overlapping pairs
 python -m src.experiment            # power analysis
+python -m src.score --snapshot 2011-06-09 --top 500 # the operational call list
 python -m src.build_dashboard       # regenerate the live dashboard
 ```
 
@@ -248,7 +294,9 @@ To re-run at a different point in time, change `snapshot_date` in `pipeline_para
 
 Three models within 0.01 AUC of each other, which says the signal is in the features rather than the algorithm. Cross-validated and test scores agree (0.784 vs 0.803).
 
-**Out-of-time validation is the test that matters.** Fitting on a cohort snapshotted at 2011-03-09 and scoring the 2011-06-09 cohort gives **0.793** against 0.803 in-sample. A leaking model collapses here, because the leak is specific to the period it was fitted on.
+**Out-of-time validation is the test that matters.** Fitting on the 2010-12-01 cohort and scoring the 2011-06-09 cohort gives **0.784** against 0.803 in-sample. A leaking model collapses here, because the leak is specific to the period it was fitted on.
+
+The training snapshot is chosen so its outcome window *closes* before the scoring snapshot opens. "Earlier" is not sufficient — a training window that overlaps the scoring window means the model was fitted on labels describing the period it is predicting, which inflated this figure to 0.793 in an earlier version. `test_out_of_time_windows_do_not_overlap` enforces it.
 
 Predicted probabilities track observed rates closely enough to be used as probabilities — which is what licenses the expected-value arithmetic in the campaign section. Brier 0.180 against an uninformative 0.245. Calibration curves: `reports/figures/calibration.png`.
 
@@ -271,13 +319,15 @@ Stated assumptions, not findings: £5 per contact, 10% of contacted churners ret
 ## Limitations
 
 - **22.8% of transactions have no customer ID.** Guest checkouts cannot be tracked, so roughly a fifth of the business is invisible to this model. A real coverage gap, not a cleaning step.
-- **One snapshot.** The model sees a single six-month window. Pooling several would expose it to more than one season.
+- **The headline snapshot is the most favourable one.** Across seven snapshots churn ranges 43.2–52.3%, driven by seasonality (r = −0.99). Single-window figures are not comparable across periods.
 - **Churn is defined by inactivity, not cancellation.** A customer who returns on day 183 is labelled churned.
 - **This predicts who will leave, not who can be persuaded to stay.** Some high-risk customers will go regardless — an uplift modelling problem, and the reason [`EXPERIMENT_DESIGN.md`](docs/EXPERIMENT_DESIGN.md) exists.
 - **Campaign figures rest on stated assumptions**, all editable in `src/config.py`.
 - **2010–2011 UK gift retailer.** Behaviour will not transfer unchanged to other categories.
 
-**Next steps:** pool multiple snapshots; survival analysis to model *when* rather than *whether*; an uplift model on top of the risk score.
+- **Calibration drifts across seasons** even though ranking does not (+7.1pp over-prediction). The scoring job corrects the base rate; anything consuming the probabilities elsewhere must too.
+
+**Next steps:** pool multiple snapshots into one training set; survival analysis to model *when* rather than *whether*; an uplift model on top of the risk score.
 
 ---
 

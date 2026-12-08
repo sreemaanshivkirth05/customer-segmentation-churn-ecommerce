@@ -1,0 +1,112 @@
+name: refresh-scores
+
+# Operational refresh: regenerate the retention call list and redeploy the
+# dashboard.
+#
+# Honest caveat: the source dataset is a fixed historical extract, so a
+# scheduled run against it produces the same output every month. The schedule
+# exists to demonstrate the operating pattern - against a live warehouse the
+# snapshot would advance on its own. Use the workflow_dispatch input to score
+# a different date and see the list change.
+
+on:
+  schedule:
+    - cron: "0 7 2 * *"   # monthly, the day after the full-pipeline run
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: "Date to score customers as at (YYYY-MM-DD)"
+        required: false
+        default: "2011-06-09"
+      top:
+        description: "How many customers to write to the call list (0 = all)"
+        required: false
+        default: "500"
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Cache the source dataset
+        id: cache-data
+        uses: actions/cache@v4
+        with:
+          path: data/raw/online_retail_II.xlsx
+          key: online-retail-ii-v1
+
+      - name: Download the dataset
+        if: steps.cache-data.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p data/raw
+          curl -fsSL -o /tmp/online_retail_ii.zip \
+            "https://archive.ics.uci.edu/static/public/502/online+retail+ii.zip"
+          unzip -o /tmp/online_retail_ii.zip -d data/raw/
+
+      - name: Convert to CSV
+        run: python scripts/prepare_raw_csv.py
+
+      - name: Score customers
+        run: |
+          python -m src.score \
+            --snapshot "${{ github.event.inputs.snapshot || '2011-06-09' }}" \
+            --top "${{ github.event.inputs.top || '500' }}" \
+            --out call_list.csv
+          echo "--- run metadata ---"
+          cat reports/last_scoring_run.json
+
+      - name: Refuse to ship a list trained on overlapping windows
+        run: |
+          python - <<'PY'
+          import json, sys
+          meta = json.load(open("reports/last_scoring_run.json"))
+          overlap = meta["outcome_window_overlap_days"]
+          if overlap > 0:
+              print(f"::error::training window overlaps the scoring window by "
+                    f"{overlap} days - the model was fitted on labels describing "
+                    f"the period it is predicting")
+              sys.exit(1)
+          print(f"training window closes {meta['training_window_closes']}, "
+                f"scoring {meta['scoring_snapshot']}: no overlap")
+          PY
+
+      - name: Rebuild the pipeline outputs and the dashboard
+        run: |
+          python -m src.run_pipeline
+          python -m src.summary_panel
+          python -m src.build_dashboard
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: call-list
+          path: |
+            call_list.csv
+            reports/last_scoring_run.json
+
+      - name: Commit the refreshed dashboard if it changed
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- dashboard/index.html reports/; then
+            echo "nothing changed"
+          else
+            git add dashboard/index.html reports/
+            git commit -m "Refresh dashboard and reports [skip ci]"
+            git push
+          fi

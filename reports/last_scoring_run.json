@@ -1,0 +1,21 @@
+{
+  "generated_at": "2026-12-08T20:07:31+00:00",
+  "scoring_snapshot": "2011-06-09",
+  "training_snapshot": "2010-12-01",
+  "training_window_closes": "2011-06-01",
+  "outcome_window_overlap_days": 0,
+  "horizon_days": 182,
+  "model": "Random Forest",
+  "training_customers": 4266,
+  "training_churn_rate": 0.5192,
+  "scored_customers": 4335,
+  "mean_predicted_risk": 0.5192,
+  "calibration": {
+    "applied": true,
+    "factor": 1.0387,
+    "anchored_to_base_rate": 0.5192
+  },
+  "total_revenue_at_risk": 1310197.03,
+  "data_end": "2011-12-09",
+  "label_observable": true
+}

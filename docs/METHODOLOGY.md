@@ -212,7 +212,55 @@ Sample-size formulas are hand-written and verified against `statsmodels.stats.po
 
 ---
 
-## 11. Known limitations
+## 11. Backtesting and drift
+
+A single snapshot answers "does this model work?". It does not answer the question anyone operating it has: *does it still work next month?* `src/backtest.py` rebuilds the entire pipeline at every monthly snapshot the data supports and evaluates two ways.
+
+**Refit** retrains at each snapshot and scores it out-of-fold. Measures whether the approach is stable period to period. Result: ROC-AUC 0.780-0.796 across 7 snapshots - remarkably flat.
+
+**Walk-forward** trains at one snapshot and scores a later one with no refitting. This is the deployment case, and it has a trap.
+
+### The overlapping-window trap
+
+"Train on an earlier snapshot" is not sufficient to make a test out-of-time. The training snapshot's *outcome window* must close before the scoring snapshot opens, or the two labels describe overlapping stretches of calendar time and the model has partly seen the answer.
+
+Consecutive monthly snapshots at a 182-day horizon overlap by **151 of 182 days (83%)**. Measured effect:
+
+| | Median ROC-AUC |
+|---|---|
+| Walk-forward, non-overlapping windows | 0.786 |
+| Walk-forward, overlapping windows | 0.809 |
+| **Inflation** | **+0.024** |
+
+This project made that mistake. The out-of-time figure was originally produced by training at 2011-03-09 (window closing 2011-09-07) and scoring 2011-06-09 - a 90-day overlap - and reported 0.793. The clean pair trains at 2010-12-01, whose window closes 2011-06-01, and gives **0.784**. `test_out_of_time_windows_do_not_overlap` fails the build if the configured pair ever overlaps again.
+
+The 182-day horizon admits only one clean pair, so the backtest is also run at a 90-day horizon, which yields seven. Both agree: median 0.785-0.786.
+
+### What moves and what does not
+
+**The churn rate is not a stable quantity.** Across 7 snapshots it ranges 43.2% to 52.3%, and that movement correlates **-0.99** with how much of each outcome window falls in the September-November peak. The headline 42.9% comes from the most favourable window available. It is a property of the measurement, not of the business, and it should never be tracked as a month-over-month KPI without seasonal adjustment.
+
+**Discrimination and calibration fail independently.** A model trained in December and applied in June still ranks customers correctly (AUC 0.784) while over-predicting churn by **7.1 percentage points**. Ranking is unaffected. The campaign arithmetic is not, because it multiplies predicted probabilities by money - a 7pp over-prediction inflates expected revenue at risk by roughly a sixth. `src/score.py` applies a base-rate correction on every run: deliberately blunt, because it fixes the level without touching the ordering and is auditable, which a refitted calibration curve on unlabelled data would not be.
+
+**Feature drift** is reported as Population Stability Index against the first snapshot, with the conventional 0.10 / 0.25 thresholds. Bin edges come from the reference period's quantiles and empty bins are floored, so PSI cannot run to infinity on a sparse bucket.
+
+---
+
+## 12. Operating it
+
+`src/score.py` is the entrypoint a scheduled job calls. It differs from `run_pipeline` in three ways that only matter in operation:
+
+1. It trains on a past snapshot and scores the current one. Out-of-fold performance is an evaluation device and is not available at scoring time.
+2. It selects the training snapshot by the non-overlap rule above, and refuses to run when the history behind the scoring date is too short to satisfy it.
+3. It recalibrates the base rate by default, for the reason in §11.
+
+The output column is named `segment_playbook`, not `recommended_action`. The segment rule says *how* to approach a customer; `priority_rank` says *whether* to call them. The two disagree - a Hibernating customer whose segment rule reads "deprioritise" can still carry enough revenue to rank sixth - and when they do, the ranking wins. The original name invited someone to filter the list by it and silently drop the exceptions.
+
+The `refresh-scores` workflow runs the job and **fails** if the training and scoring windows overlap. With a fixed historical extract a scheduled run produces the same output every month; the schedule demonstrates the operating pattern, and the manual input scores a different date.
+
+---
+
+## 13. Known limitations
 
 | Limitation | Effect |
 |---|---|

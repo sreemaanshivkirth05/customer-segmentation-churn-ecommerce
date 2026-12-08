@@ -1,9 +1,11 @@
-.PHONY: help data pipeline dashboard experiment test lint notebooks fixture all clean
+.PHONY: help data pipeline backtest score dashboard experiment test lint notebooks fixture all clean
 
 help:
 	@echo "make all        - pipeline + experiment + dashboard"
 	@echo "make data       - convert the source workbook to CSV"
 	@echo "make pipeline   - build dataset, train models, segment, write metrics and figures"
+	@echo "make backtest   - rolling-origin backtest and drift monitoring"
+	@echo "make score      - operational call list (SNAPSHOT=YYYY-MM-DD)"
 	@echo "make experiment - power analysis for the retention RCT"
 	@echo "make dashboard  - regenerate dashboard/index.html"
 	@echo "make test       - run the test suite"
@@ -12,7 +14,7 @@ help:
 	@echo "make notebooks  - execute both notebooks in place"
 	@echo "make clean      - remove generated outputs (not raw data)"
 
-all: pipeline experiment dashboard
+all: pipeline backtest experiment dashboard
 
 data:
 	python scripts/prepare_raw_csv.py
@@ -20,6 +22,14 @@ data:
 pipeline:
 	python -m src.run_pipeline
 	python -m src.summary_panel
+
+backtest:
+	python -m src.backtest
+	python -m src.backtest --horizon 90 --suffix _90d
+
+SNAPSHOT ?= 2011-06-09
+score:
+	python -m src.score --snapshot $(SNAPSHOT) --top 500
 
 experiment:
 	python -m src.experiment

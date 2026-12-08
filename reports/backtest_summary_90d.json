@@ -1,0 +1,48 @@
+{
+  "snapshots": 10,
+  "first_snapshot": "2010-12-01",
+  "last_snapshot": "2011-09-01",
+  "churn_rate": {
+    "min": 0.505,
+    "median": 0.62755,
+    "max": 0.6708,
+    "spread_pp": 16.6
+  },
+  "refit_roc_auc": {
+    "min": 0.7722,
+    "median": 0.79255,
+    "max": 0.8108
+  },
+  "walkforward_clean": {
+    "pairs": 7,
+    "min": 0.7672,
+    "median": 0.786,
+    "max": 0.8086
+  },
+  "walkforward_naive_overlapping": {
+    "pairs": 9,
+    "median": 0.8095,
+    "inflation_vs_clean": 0.0235,
+    "note": "outcome windows overlap; reported only as a caution"
+  },
+  "baseline_recency_auc": {
+    "median": 0.7178
+  },
+  "top_decile_lift": {
+    "min": 1.314,
+    "median": 1.434
+  },
+  "calibration": {
+    "clean_gap_pp": 3.97
+  },
+  "seasonality": {
+    "note": "Each snapshot's outcome window covers a different part of the year; the measured churn rate tracks how much of the window falls in the Sep-Nov peak."
+  },
+  "drift": {
+    "features_significant": 33,
+    "features_moderate": 35,
+    "max_psi_feature": "tenure_days",
+    "max_psi": 1.4179
+  },
+  "horizon_days": 90
+}

@@ -49,9 +49,19 @@ CHURN_HORIZON_DAYS = 182
 # silent years ago is trivially easy and is not a useful business question.
 COHORT_LOOKBACK_DAYS = 365
 
-# Earlier snapshot used for out-of-time validation (train on the past,
-# score the future) rather than a purely random train/test split.
-OOT_SNAPSHOT_DATE = pd.Timestamp("2011-03-09")
+# Earlier snapshot used for out-of-time validation: train on the past,
+# score the future, rather than a purely random train/test split.
+#
+# The requirement is stricter than "earlier". The training snapshot's OUTCOME
+# window must close before the scoring snapshot opens, or the two labels
+# describe overlapping stretches of calendar time and the model has partly
+# seen the answer. 2010-12-01 + 182 days = 2011-06-01, which closes before
+# the 2011-06-09 scoring snapshot: zero overlap.
+#
+# An earlier version of this project used 2011-03-09, whose window ran to
+# 2011-09-07 and overlapped the scoring window by 90 of 182 days. That
+# inflated the reported out-of-time AUC from 0.784 to 0.793.
+OOT_SNAPSHOT_DATE = pd.Timestamp("2010-12-01")
 
 # --------------------------------------------------------------------------
 # Modelling

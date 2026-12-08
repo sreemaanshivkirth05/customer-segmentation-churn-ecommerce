@@ -59,7 +59,7 @@ jobs:
           expected = {
               "customers": 4335,
               "churn_rate": 0.4288,
-              "out_of_time_auc": 0.7932,
+              "out_of_time_auc": 0.7843,
               "best_auc": 0.8026,
           }
           actual = {

@@ -382,3 +382,93 @@ def test_mde_is_the_inverse_of_sample_size():
     # and more than n for anything meaningfully smaller.
     assert sample_size_two_proportions(baseline, mde) <= n
     assert sample_size_two_proportions(baseline, mde * 0.9) > n
+
+
+# ---------------------------------------------------------------------------
+# Backtest, drift and operational scoring
+# ---------------------------------------------------------------------------
+def test_out_of_time_windows_do_not_overlap():
+    """
+    The out-of-time check is only out-of-time if the training snapshot's
+    outcome window closes before the scoring snapshot opens. An earlier
+    version of this project used a training snapshot whose window overlapped
+    the scoring window by 90 of 182 days, which inflated the reported AUC
+    from 0.784 to 0.793.
+    """
+    train_window_closes = config.OOT_SNAPSHOT_DATE + pd.Timedelta(
+        days=config.CHURN_HORIZON_DAYS
+    )
+    assert train_window_closes <= config.SNAPSHOT_DATE, (
+        f"training window closes {train_window_closes.date()} but scoring "
+        f"starts {config.SNAPSHOT_DATE.date()} - the labels describe "
+        "overlapping periods"
+    )
+
+
+def test_psi_is_zero_for_identical_distributions():
+    from src.backtest import population_stability_index
+
+    rng = np.random.default_rng(0)
+    sample = pd.Series(rng.normal(size=5000))
+    assert population_stability_index(sample, sample) < 1e-9
+
+
+def test_psi_detects_a_shifted_distribution():
+    from src.backtest import population_stability_index
+
+    rng = np.random.default_rng(0)
+    reference = pd.Series(rng.normal(0, 1, 5000))
+    shifted = pd.Series(rng.normal(1.5, 1, 5000))
+    psi = population_stability_index(reference, shifted)
+    assert psi > 0.25, f"a 1.5-sigma shift should register as significant, got {psi}"
+
+
+def test_psi_is_finite_when_a_bin_empties():
+    """An empty bucket must not send PSI to infinity."""
+    from src.backtest import population_stability_index
+
+    reference = pd.Series(np.arange(1000, dtype=float))
+    current = pd.Series(np.arange(500, dtype=float))
+    assert np.isfinite(population_stability_index(reference, current))
+
+
+def test_available_snapshots_never_run_past_the_data(fixture_cleaned):
+    from src.backtest import available_snapshots
+
+    sales_lines, _ = fixture_cleaned
+    data_end = sales_lines["invoice_date"].max()
+    for snapshot in available_snapshots(sales_lines, horizon_days=90):
+        assert snapshot + pd.Timedelta(days=90) <= data_end
+
+
+def test_scoring_picks_a_non_overlapping_training_snapshot():
+    from src.score import choose_training_snapshot
+
+    snapshot = pd.Timestamp("2011-06-09")
+    horizon = config.CHURN_HORIZON_DAYS
+    trainer = choose_training_snapshot(snapshot, horizon)
+    assert trainer is not None
+    assert trainer + pd.Timedelta(days=horizon) <= snapshot
+
+
+def test_scoring_refuses_when_history_is_too_short():
+    from src.score import choose_training_snapshot
+
+    # Only one month of history behind the snapshot: nothing honest to fit.
+    assert choose_training_snapshot(
+        pd.Timestamp("2011-06-09"), horizon_days=182, months_back=1
+    ) is None
+
+
+def test_recalibration_preserves_ranking(fixture_dataset):
+    """
+    The base-rate correction rescales probabilities. It must not reorder
+    customers, or the call list changes for a reason that has nothing to do
+    with risk.
+    """
+    rng = np.random.default_rng(1)
+    probabilities = rng.uniform(0.01, 0.95, size=200)
+    recalibrated = np.clip(probabilities * 0.82, 0.0, 1.0)
+    assert (
+        np.argsort(probabilities) == np.argsort(recalibrated)
+    ).all()

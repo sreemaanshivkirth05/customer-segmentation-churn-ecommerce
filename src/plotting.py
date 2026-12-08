@@ -13,6 +13,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 from sklearn.calibration import calibration_curve
 from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix, roc_curve
 
@@ -328,4 +329,102 @@ def segment_revenue_at_risk(profile, segment_column, path):
            "Expected 6-month revenue × churn rate (£ thousands)", "")
     ax.grid(True, color=GRID, linewidth=0.8, axis="x")
     ax.set_xlim(0, (data["revenue_at_risk"].max() / 1000) * 1.2)
+    return _save(fig, path)
+
+
+def backtest_chart(results, path):
+    """
+    Model performance across monthly snapshots. Two series, each directly
+    labelled and in the legend, plus the no-model baseline for reference.
+    """
+    fig, ax = plt.subplots(figsize=(9.5, 5))
+    x = range(len(results))
+    labels_x = [s[:7] for s in results["snapshot"]]
+
+    ax.plot(x, results["refit_roc_auc"], color=SERIES[0], linewidth=2.2,
+            marker="o", markersize=6, label="Refit each period (out-of-fold)")
+    walk = results.get("clean_roc_auc", pd.Series([float("nan")] * len(results)))
+    ax.plot(x, walk, color=SERIES[1], linewidth=2.2, marker="s", markersize=7,
+            label="Walk-forward, non-overlapping outcome windows")
+    if "naive_roc_auc" in results:
+        ax.plot(x, results["naive_roc_auc"], color=SERIES[2], linewidth=1.6,
+                marker="^", markersize=5, alpha=0.85,
+                label="Walk-forward, overlapping windows (inflated)")
+    ax.plot(x, results["baseline_recency_auc"], color=INK_SOFT, linewidth=1.6,
+            linestyle="--", marker=".", markersize=5, label="Recency ranking (no model)")
+
+    last = len(results) - 1
+    ax.annotate("refit", xy=(last, results["refit_roc_auc"].iloc[last]),
+                xytext=(6, 4), textcoords="offset points",
+                color=SERIES[0], fontsize=9, fontweight="bold")
+    if pd.notna(walk.iloc[last]):
+        ax.annotate("walk-forward", xy=(last, walk.iloc[last]),
+                    xytext=(6, -4), textcoords="offset points",
+                    color=SERIES[1], fontsize=9, fontweight="bold")
+
+    _style(ax, "Model performance across monthly snapshots", "", "ROC-AUC")
+    ax.set_xticks(list(x))
+    ax.set_xticklabels(labels_x, fontsize=9)
+    ax.grid(True, color=GRID, linewidth=0.8)
+    ax.legend(frameon=False, labelcolor=INK, fontsize=9, loc="lower left")
+    return _save(fig, path)
+
+
+def churn_rate_chart(results, path):
+    """
+    The measured churn rate by snapshot - the point being that it moves a
+    long way for reasons that have nothing to do with customer behaviour
+    changing, because each outcome window covers a different season.
+    """
+    fig, ax = plt.subplots(figsize=(9.5, 4.6))
+    x = range(len(results))
+    rates = results["churn_rate"] * 100
+    bars = ax.bar(x, rates, color=SERIES[0], width=0.62)
+    bars[int(rates.idxmin())].set_color(SERIES[1])
+
+    median = float(rates.median())
+    ax.axhline(median, color=INK_SOFT, linestyle="--", linewidth=1.6,
+               label=f"Median across snapshots ({median:.1f}%)")
+    for i, v in enumerate(rates):
+        ax.text(i, v + 0.8, f"{v:.1f}", ha="center", color=INK, fontsize=8.6)
+
+    ax.annotate("the snapshot this project\nreports as its headline",
+                xy=(int(rates.idxmin()), rates.min()),
+                xytext=(int(rates.idxmin()) - 2.1, rates.max() * 0.62),
+                color=INK, fontsize=8.8,
+                arrowprops=dict(arrowstyle="->", color=INK_SOFT, linewidth=1))
+
+    _style(ax, "Measured churn rate by snapshot", "", "Churn rate (%)")
+    ax.set_xticks(list(x))
+    ax.set_xticklabels([s[:7] for s in results["snapshot"]], fontsize=9)
+    ax.set_ylim(0, rates.max() * 1.22)
+    ax.legend(frameon=False, labelcolor=INK, fontsize=9, loc="lower left")
+    return _save(fig, path)
+
+
+def drift_chart(drift, path, top_n: int = 10):
+    """
+    Worst PSI reached by each feature over the backtest, against the
+    conventional 0.10 and 0.25 thresholds.
+    """
+    worst = (drift.groupby("feature", observed=True)["psi"].max()
+             .sort_values(ascending=False).head(top_n).iloc[::-1])
+    fig, ax = plt.subplots(figsize=(8.8, 5))
+    colors = [SERIES[1] if v > 0.25 else (SEQ[5] if v > 0.10 else SERIES[0])
+              for v in worst]
+    ax.barh(worst.index, worst.to_numpy(), color=colors, height=0.66)
+    for y, v in enumerate(worst):
+        ax.text(v + worst.max() * 0.015, y, f"{v:.2f}", va="center",
+                color=INK, fontsize=8.6)
+
+    for threshold, label_text in [(0.10, "moderate"), (0.25, "significant")]:
+        if worst.max() > threshold * 0.8:
+            ax.axvline(threshold, color=INK_SOFT, linestyle="--", linewidth=1.3)
+            ax.text(threshold, len(worst) - 0.3, f" {label_text}",
+                    color=INK_SOFT, fontsize=8.4, va="top")
+
+    _style(ax, "Feature drift across the backtest (worst PSI vs the first snapshot)",
+           "Population Stability Index", "")
+    ax.grid(True, color=GRID, linewidth=0.8, axis="x")
+    ax.set_xlim(0, max(worst.max() * 1.18, 0.3))
     return _save(fig, path)
