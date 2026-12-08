@@ -1,25 +1,45 @@
-.PHONY: help data pipeline test notebooks clean
+.PHONY: help data pipeline dashboard experiment test lint notebooks fixture all clean
 
 help:
+	@echo "make all        - pipeline + experiment + dashboard"
 	@echo "make data       - convert the source workbook to CSV"
-	@echo "make pipeline   - build dataset, train models, write metrics and figures"
+	@echo "make pipeline   - build dataset, train models, segment, write metrics and figures"
+	@echo "make experiment - power analysis for the retention RCT"
+	@echo "make dashboard  - regenerate dashboard/index.html"
 	@echo "make test       - run the test suite"
+	@echo "make lint       - ruff"
+	@echo "make fixture    - regenerate the synthetic test fixture"
 	@echo "make notebooks  - execute both notebooks in place"
 	@echo "make clean      - remove generated outputs (not raw data)"
+
+all: pipeline experiment dashboard
 
 data:
 	python scripts/prepare_raw_csv.py
 
 pipeline:
 	python -m src.run_pipeline
+	python -m src.summary_panel
+
+experiment:
+	python -m src.experiment
+
+dashboard:
+	python -m src.build_dashboard
 
 test:
 	pytest -q
+
+lint:
+	ruff check src tests scripts
+
+fixture:
+	python scripts/make_fixture.py
 
 notebooks:
 	jupyter nbconvert --to notebook --execute --inplace notebooks/01_data_validation.ipynb
 	jupyter nbconvert --to notebook --execute --inplace notebooks/02_churn_modeling.ipynb
 
 clean:
-	rm -f data/processed/*.csv reports/*.csv reports/metrics.json reports/figures/*.png
+	rm -f data/processed/*.csv reports/*.csv reports/*.json reports/figures/*.png
 	find . -name __pycache__ -type d -exec rm -rf {} +

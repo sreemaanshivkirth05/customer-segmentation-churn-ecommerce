@@ -1,0 +1,58 @@
+{
+  "eligible_population": 2937,
+  "baseline_retention_rate": 0.4072,
+  "scenarios": [
+    {
+      "absolute_lift_pp": 2.0,
+      "relative_lift_pct": 4.9,
+      "n_per_arm": 9541,
+      "n_total": 19082,
+      "feasible": false
+    },
+    {
+      "absolute_lift_pp": 3.0,
+      "relative_lift_pct": 7.4,
+      "n_per_arm": 4254,
+      "n_total": 8508,
+      "feasible": false
+    },
+    {
+      "absolute_lift_pp": 5.0,
+      "relative_lift_pct": 12.3,
+      "n_per_arm": 1540,
+      "n_total": 3080,
+      "feasible": false
+    },
+    {
+      "absolute_lift_pp": 8.0,
+      "relative_lift_pct": 19.6,
+      "n_per_arm": 606,
+      "n_total": 1212,
+      "feasible": true
+    },
+    {
+      "absolute_lift_pp": 10.0,
+      "relative_lift_pct": 24.6,
+      "n_per_arm": 389,
+      "n_total": 778,
+      "feasible": true
+    }
+  ],
+  "max_power": {
+    "n_per_arm": 1468,
+    "mde_absolute_pp": 5.12,
+    "mde_relative_pct": 12.6
+  },
+  "revenue_outcome": {
+    "mean": 490.27,
+    "std": 1278.63,
+    "n_per_arm_for_10pct_mde": 10678,
+    "detectable_with_available_sample": false
+  },
+  "assumptions": {
+    "alpha": 0.05,
+    "power": 0.8,
+    "two_sided": true,
+    "eligibility_threshold": 0.35
+  }
+}

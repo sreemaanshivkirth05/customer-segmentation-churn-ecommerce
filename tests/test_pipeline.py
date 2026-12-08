@@ -177,7 +177,7 @@ def test_matches_sql_output_if_present(dataset):
     assert sql.index.equals(py.index)
 
     shared = [
-        c for c in config.FEATURE_COLUMNS + [config.TARGET_COLUMN]
+        c for c in [*config.FEATURE_COLUMNS, config.TARGET_COLUMN]
         if c in sql.columns and pd.api.types.is_numeric_dtype(py[c])
     ]
     for column in shared:
@@ -198,3 +198,187 @@ def test_build_is_deterministic():
         config.SNAPSHOT_DATE, config.CHURN_HORIZON_DAYS, config.COHORT_LOOKBACK_DAYS
     )
     pd.testing.assert_frame_equal(first, second)
+
+
+# ---------------------------------------------------------------------------
+# Fixture-based tests
+#
+# Everything above needs the 97 MB source dataset, which is not committed, so
+# those tests skip in CI. The tests below run on a small synthetic fixture
+# that IS committed, so the core correctness properties are checked on every
+# push rather than only on a machine where someone downloaded the data.
+#
+# The fixture is synthetic. It is used to verify logic, never to produce a
+# number reported anywhere in this project.
+# ---------------------------------------------------------------------------
+FIXTURE = config.ROOT / "tests" / "fixtures" / "sample_transactions.csv.gz"
+FIXTURE_SNAPSHOT = pd.Timestamp("2011-06-09")
+FIXTURE_HORIZON = 182
+
+
+@pytest.fixture(scope="module")
+def fixture_cleaned():
+    assert FIXTURE.exists(), (
+        f"{FIXTURE} is missing - regenerate it with scripts/make_fixture.py"
+    )
+    return data_prep.build_clean_dataset(FIXTURE)
+
+
+@pytest.fixture(scope="module")
+def fixture_dataset(fixture_cleaned):
+    sales_lines, all_lines = fixture_cleaned
+    feature_table = features.build_feature_table(
+        sales_lines, all_lines, FIXTURE_SNAPSHOT, config.COHORT_LOOKBACK_DAYS
+    )
+    label_table = labels.build_churn_labels(
+        sales_lines, feature_table["customer_id"], FIXTURE_SNAPSHOT, FIXTURE_HORIZON
+    )
+    return feature_table.merge(label_table, on="customer_id")
+
+
+def test_fixture_cleaning_handles_the_awkward_rows(fixture_cleaned):
+    sales_lines, all_lines = fixture_cleaned
+    assert all_lines["is_cancellation"].sum() > 0, "fixture lost its cancellations"
+    assert not sales_lines["is_cancellation"].any()
+    assert (sales_lines["quantity"] > 0).all()
+    assert (sales_lines["price"] > 0).all()
+    assert sales_lines["customer_id"].notna().all()
+
+
+def test_fixture_features_never_see_the_outcome_window(fixture_cleaned):
+    """The leakage guard, run on every push."""
+    sales_lines, all_lines = fixture_cleaned
+    full = features.build_feature_table(
+        sales_lines, all_lines, FIXTURE_SNAPSHOT, config.COHORT_LOOKBACK_DAYS
+    )
+    truncated = features.build_feature_table(
+        sales_lines[sales_lines["invoice_date"] < FIXTURE_SNAPSHOT],
+        all_lines[all_lines["invoice_date"] < FIXTURE_SNAPSHOT],
+        FIXTURE_SNAPSHOT,
+        config.COHORT_LOOKBACK_DAYS,
+    )
+    pd.testing.assert_frame_equal(
+        full.sort_values("customer_id").reset_index(drop=True),
+        truncated.sort_values("customer_id").reset_index(drop=True),
+    )
+
+
+def test_fixture_no_feature_reconstructs_the_label(fixture_dataset):
+    numeric = fixture_dataset[config.FEATURE_COLUMNS].select_dtypes("number")
+    correlations = numeric.corrwith(fixture_dataset[config.TARGET_COLUMN]).abs()
+    assert correlations.max() < 0.80, (
+        f"'{correlations.idxmax()}' correlates {correlations.max():.3f} with the label"
+    )
+
+
+def test_fixture_leaky_label_trips_the_guard(fixture_dataset):
+    leaky = labels.leaky_label_for_comparison(fixture_dataset)
+    from sklearn.metrics import roc_auc_score
+
+    # The circular label is perfectly separated by the feature it was built
+    # from. This is the failure mode the project exists to prevent.
+    assert roc_auc_score(leaky, fixture_dataset["recency_days"]) > 0.999
+
+
+def test_fixture_dataset_shape_and_ranges(fixture_dataset):
+    assert fixture_dataset["customer_id"].is_unique
+    assert set(fixture_dataset[config.TARGET_COLUMN].unique()) <= {0, 1}
+    assert (fixture_dataset["recency_days"] >= 0).all()
+    assert (fixture_dataset["tenure_days"] >= fixture_dataset["recency_days"]).all()
+    assert fixture_dataset["return_rate"].between(0, 1).all()
+    block = fixture_dataset[config.FEATURE_COLUMNS].select_dtypes("number")
+    assert np.isfinite(block.to_numpy(dtype=float)).all()
+
+
+def test_fixture_models_train_and_beat_chance(fixture_dataset):
+    """End-to-end smoke test: the modelling code runs and is not broken."""
+    from sklearn.metrics import roc_auc_score
+
+    from src import modeling
+
+    split = modeling.make_split(fixture_dataset, test_size=0.3)
+    model = modeling.make_models()["Logistic Regression"]
+    model.fit(split.X_train, split.y_train)
+    auc = roc_auc_score(split.y_test, model.predict_proba(split.X_test)[:, 1])
+    assert auc > 0.55, f"model is no better than chance on the fixture (AUC {auc:.3f})"
+
+
+def test_fixture_segmentation_runs(fixture_dataset):
+    from src import segmentation
+
+    rfm = segmentation.rfm_scores(fixture_dataset)
+    assert rfm["r_score"].between(1, 5).all()
+    assert rfm["rfm_segment"].notna().all()
+
+    km = segmentation.kmeans_segments(fixture_dataset, n_clusters=3)
+    assert km["persona"].nunique() == 3
+    assert len(km) == len(fixture_dataset)
+
+
+def test_fixture_cohort_table_masks_unobservable_months(fixture_cleaned):
+    """
+    A cohort cannot have a month-12 retention figure if the data ends six
+    months after it was acquired. Those cells must be blank, not zero.
+    """
+    from src import cohorts
+
+    sales_lines, _ = fixture_cleaned
+    table = cohorts.cohort_table(sales_lines)
+    last_period = sales_lines["invoice_date"].dt.to_period("M").max()
+
+    for cohort_label, row in table.iterrows():
+        observable = (last_period - pd.Period(cohort_label, freq="M")).n
+        for offset, value in row.items():
+            if offset <= observable:
+                assert not pd.isna(value), (
+                    f"cohort {cohort_label} month {offset} is observable but blank"
+                )
+            else:
+                assert pd.isna(value), (
+                    f"cohort {cohort_label} month {offset} is beyond the data "
+                    "but carries a value - right-censoring is being reported as churn"
+                )
+
+
+# ---------------------------------------------------------------------------
+# Experiment design
+# ---------------------------------------------------------------------------
+def test_power_analysis_matches_statsmodels():
+    """
+    The sample-size formula in src/experiment.py is hand-written, so it is
+    checked against an independent implementation. A power analysis that
+    nobody verified is a number, not an argument.
+    """
+    statsmodels = pytest.importorskip("statsmodels.stats.power")
+    from statsmodels.stats.proportion import proportion_effectsize
+
+    from src.experiment import sample_size_continuous, sample_size_two_proportions
+
+    power_solver = statsmodels.NormalIndPower()
+    for baseline in (0.30, 0.4072, 0.55):
+        for lift in (0.02, 0.05, 0.10):
+            ours = sample_size_two_proportions(baseline, lift)
+            theirs = power_solver.solve_power(
+                effect_size=proportion_effectsize(baseline + lift, baseline),
+                power=0.80, alpha=0.05, ratio=1,
+            )
+            assert abs(ours - np.ceil(theirs)) <= 1, (
+                f"baseline {baseline}, lift {lift}: ours {ours}, statsmodels {theirs:.1f}"
+            )
+
+    ours = sample_size_continuous(1279.0, 49.0)
+    theirs = power_solver.solve_power(
+        effect_size=49.0 / 1279.0, power=0.80, alpha=0.05, ratio=1
+    )
+    assert abs(ours - np.ceil(theirs)) <= 1
+
+
+def test_mde_is_the_inverse_of_sample_size():
+    from src.experiment import mde_two_proportions, sample_size_two_proportions
+
+    baseline, n = 0.4072, 1468
+    mde = mde_two_proportions(baseline, n)
+    # A test of this size should need no more than n customers for the MDE,
+    # and more than n for anything meaningfully smaller.
+    assert sample_size_two_proportions(baseline, mde) <= n
+    assert sample_size_two_proportions(baseline, mde * 0.9) > n

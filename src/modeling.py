@@ -358,7 +358,7 @@ def campaign_value(
 
     rows = []
     for depth in depths:
-        k = max(1, int(round(len(frame) * depth)))
+        k = max(1, round(len(frame) * depth))
         targeted = frame.head(k)
         saved = targeted[targeted["y"] == 1]
         revenue = saved["value"].sum() * success_rate
@@ -432,7 +432,7 @@ def targeting_strategies(
         }
     )
     frame["expected_loss"] = frame["risk"] * frame["value"]
-    k = max(1, int(round(len(frame) * depth)))
+    k = max(1, round(len(frame) * depth))
 
     rows = []
     for name, column in [
@@ -446,7 +446,7 @@ def targeting_strategies(
             {
                 "strategy": name,
                 "customers_contacted": k,
-                "churners_reached": int(len(saved)),
+                "churners_reached": len(saved),
                 "churners_reached_pct": len(saved) / frame["y"].sum() * 100,
                 "revenue_at_risk_reached": saved["value"].sum(),
                 "expected_revenue_retained": saved["value"].sum() * success_rate,
@@ -464,7 +464,7 @@ def threshold_table(y_true, y_score, thresholds=None) -> pd.DataFrame:
     rows = []
     for t in thresholds:
         pred = (np.asarray(y_score) >= t).astype(int)
-        tn, fp, fn, tp = confusion_matrix(y_true, pred, labels=[0, 1]).ravel()
+        _tn, fp, fn, _tp = confusion_matrix(y_true, pred, labels=[0, 1]).ravel()
         rows.append(
             {
                 "threshold": round(float(t), 2),

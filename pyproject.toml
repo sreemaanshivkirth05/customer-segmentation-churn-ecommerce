@@ -1,0 +1,25 @@
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+# Pinned explicitly so a future ruff release cannot turn CI red on style
+# changes that have nothing to do with this project's correctness.
+select = ["E", "F", "W", "I", "UP", "B", "C4", "RUF"]
+ignore = [
+    "E501",    # long lines are allowed in comments explaining the analysis
+    "B008",
+    "B905",    # zip(strict=) - would break the 3.9 fallback, and all zips here are equal-length by construction
+    "C408",    # dict() calls - matplotlib's arrowprops=dict(...) is the idiomatic form
+    "RUF001",  # "ambiguous" characters are deliberate typography: x, -, GBP
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B018"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::FutureWarning", "ignore::UserWarning"]

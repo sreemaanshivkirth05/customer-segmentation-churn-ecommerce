@@ -18,7 +18,7 @@ import json
 import pandas as pd
 from sklearn.metrics import roc_auc_score
 
-from . import build_dataset, config, labels, modeling, plotting
+from . import build_dataset, cohorts, config, data_prep, labels, modeling, plotting, segmentation
 
 
 def _write(frame: pd.DataFrame, name: str) -> None:
@@ -59,7 +59,7 @@ def main() -> None:
     leaky_features = [c for c in config.FEATURE_COLUMNS
                       if c not in ("recency_days", "recency_vs_typical_gap")]
     leaky_split = modeling.make_split(leaky_dataset, leaky_features)
-    leaky_metrics, _, leaky_proba = modeling.evaluate_models(leaky_split, cv_folds=3)
+    leaky_metrics, _, _ = modeling.evaluate_models(leaky_split, cv_folds=3)
     leaky_auc = float(leaky_metrics["test_roc_auc"].max())
     honest_auc = float(metrics["test_roc_auc"].max())
     print(f"      circular label AUC {leaky_auc:.3f} vs honest AUC {honest_auc:.3f}")
@@ -138,7 +138,37 @@ def main() -> None:
         config.DATA_PROCESSED / "churn_scored_customers.csv", index=False
     )
 
-    print("[6/6] figures ...")
+    print("[6/7] segmentation and cohorts ...")
+    rfm = segmentation.rfm_scores(dataset)
+    km = segmentation.kmeans_segments(dataset)
+    segmented = dataset.merge(rfm[["customer_id", "rfm_segment", "rfm_score"]],
+                              on="customer_id").merge(
+                              km[["customer_id", "persona"]], on="customer_id")
+
+    rfm_profile = segmentation.profile_segments(segmented, "rfm_segment", oof_proba)
+    persona_profile = segmentation.profile_segments(segmented, "persona", oof_proba)
+    k_sweep = segmentation.choose_k(dataset)
+    rfm_sep = segmentation.segment_separation(segmented, "rfm_segment")
+    persona_sep = segmentation.segment_separation(segmented, "persona")
+
+    _write(rfm_profile, "segment_profile_rfm.csv")
+    _write(persona_profile, "segment_profile_kmeans.csv")
+    _write(k_sweep, "kmeans_k_selection.csv")
+    _write(segmentation.recommended_actions(), "segment_actions.csv")
+    segmented[["customer_id", "rfm_segment", "rfm_score", "persona"]].to_csv(
+        config.DATA_PROCESSED / "customer_segments.csv", index=False)
+    print(f"      RFM segments churn spread: {rfm_sep['spread_pct_points']:.1f}pp "
+          f"| k-means personas: {persona_sep['spread_pct_points']:.1f}pp")
+
+    sales_lines, _ = data_prep.build_clean_dataset()
+    retention = cohorts.cohort_table(sales_lines)
+    retention_summary = cohorts.retention_summary(retention)
+    retention.to_csv(config.REPORTS / "cohort_retention.csv")
+    _write(retention_summary, "cohort_retention_summary.csv")
+    print(f"      month-1 retention across {int(retention_summary.iloc[0]['cohorts_observed'])} "
+          f"cohorts: {retention_summary.iloc[0]['avg_retention_pct']:.1f}%")
+
+    print("[7/7] figures ...")
     plotting.roc_comparison(split.y_test, probabilities, config.FIGURES / "roc_curves.png")
     plotting.lift_chart(lift, base_rate, config.FIGURES / "decile_lift.png")
     plotting.cumulative_gains(
@@ -150,6 +180,14 @@ def main() -> None:
     plotting.leakage_comparison(leaky_auc, honest_auc, config.FIGURES / "leakage_comparison.png")
     plotting.calibration_plot(split.y_test, probabilities, config.FIGURES / "calibration.png")
     plotting.risk_value_chart(risk_value, config.FIGURES / "risk_vs_value.png")
+    plotting.cohort_heatmap(retention, config.FIGURES / "cohort_retention.png")
+    plotting.k_selection_chart(k_sweep, segmentation.N_CLUSTERS,
+                               config.FIGURES / "kmeans_k_selection.png")
+    plotting.segment_bubble(rfm_profile, "rfm_segment",
+                            config.FIGURES / "segment_bubble.png",
+                            "RFM segments - churn rate against share of revenue")
+    plotting.segment_revenue_at_risk(persona_profile, "persona",
+                                     config.FIGURES / "segment_revenue_at_risk.png")
 
     top_decile = lift.iloc[0]
     summary = {
@@ -158,7 +196,7 @@ def main() -> None:
             (snapshot + pd.Timedelta(days=config.CHURN_HORIZON_DAYS)).date()
         ),
         "churn_horizon_days": config.CHURN_HORIZON_DAYS,
-        "customers": int(len(dataset)),
+        "customers": len(dataset),
         "churn_rate": round(float(base_rate), 4),
         "best_model": best_name,
         "models": metrics.round(4).to_dict(orient="records"),
@@ -190,6 +228,17 @@ def main() -> None:
             float(risk_value.loc[risk_value["decile"] == 10, "pct_of_total_revenue"].iloc[0]), 1
         ),
         "targeting_strategies": strategies.round(2).to_dict(orient="records"),
+        "segmentation": {
+            "kmeans_k": segmentation.N_CLUSTERS,
+            "rfm": {k: (round(v, 4) if isinstance(v, float) else v)
+                    for k, v in rfm_sep.items()},
+            "kmeans": {k: (round(v, 4) if isinstance(v, float) else v)
+                       for k, v in persona_sep.items()},
+            "personas": persona_profile[["persona", "customers", "churn_rate",
+                                         "pct_of_revenue", "revenue_at_risk"]]
+                        .round(3).to_dict(orient="records"),
+        },
+        "cohort_retention": retention_summary.to_dict(orient="records"),
         "churners_reached_at_30pct": round(
             float(value.loc[value["targeted_pct"] == 0.30, "churners_reached_pct"].iloc[0]), 1
         ),

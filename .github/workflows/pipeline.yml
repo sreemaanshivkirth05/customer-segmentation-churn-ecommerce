@@ -1,0 +1,89 @@
+name: full-pipeline
+
+# The end-to-end run against the real UCI dataset. Scheduled rather than
+# per-push because it downloads ~45 MB and takes a few minutes; a failure
+# here means the published results are no longer reproducible.
+
+on:
+  schedule:
+    - cron: "0 6 1 * *"   # monthly
+  workflow_dispatch:
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Cache the source dataset
+        id: cache-data
+        uses: actions/cache@v4
+        with:
+          path: data/raw/online_retail_II.xlsx
+          key: online-retail-ii-v1
+
+      - name: Download the dataset
+        if: steps.cache-data.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p data/raw
+          curl -fsSL -o /tmp/online_retail_ii.zip \
+            "https://archive.ics.uci.edu/static/public/502/online+retail+ii.zip"
+          unzip -o /tmp/online_retail_ii.zip -d data/raw/
+
+      - name: Convert to CSV
+        run: python scripts/prepare_raw_csv.py
+
+      - name: Run the pipeline
+        run: python -m src.run_pipeline
+
+      - name: Run the full test suite, including the real-data tests
+        run: pytest -q
+
+      - name: Check the headline numbers have not moved
+        run: |
+          python - <<'PY'
+          import json, sys
+          m = json.load(open("reports/metrics.json"))
+          expected = {
+              "customers": 4335,
+              "churn_rate": 0.4288,
+              "out_of_time_auc": 0.7932,
+              "best_auc": 0.8026,
+          }
+          actual = {
+              "customers": m["customers"],
+              "churn_rate": round(m["churn_rate"], 4),
+              "out_of_time_auc": round(m["out_of_time"]["roc_auc"], 4),
+              "best_auc": round(max(x["test_roc_auc"] for x in m["models"]), 4),
+          }
+          bad = {k: (expected[k], actual[k]) for k in expected
+                 if abs(expected[k] - actual[k]) > (1 if k == "customers" else 0.005)}
+          for k, (e, a) in bad.items():
+              print(f"::error::{k} drifted: README says {e}, pipeline produced {a}")
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Rebuild the dashboard and check it is in sync
+        run: |
+          python -m src.build_dashboard
+          git diff --stat -- dashboard/index.html
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reports
+          path: |
+            reports/
+            data/processed/

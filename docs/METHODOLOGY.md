@@ -161,7 +161,58 @@ This caught a real bug. Python computed recency from raw timestamps (`snapshot -
 
 ---
 
-## 8. Known limitations
+## 8. Segmentation
+
+Two segmentations are produced because they answer to different audiences.
+
+**RFM quintiles** are rule-based and reproducible in a single SQL query. A marketing manager can be told exactly why a customer sits in a segment. Recency is reversed so 5 is the better outcome on every axis - otherwise "R5" means the opposite of "M5" and every reader has to remember which.
+
+**K-means** runs over log1p-transformed, standardised behavioural features. The log matters: monetary and frequency are heavily right-skewed in retail, and K-means minimises squared Euclidean distance, so without it a handful of wholesale accounts dominate every centroid and the result is one cluster of whales plus three of noise.
+
+### Choosing k
+
+Silhouette peaks at **k=3 (0.357)**, against **k=4 (0.312)**. k=4 was chosen anyway.
+
+The difference is small, and k=4 separates *lapsing high value* from *dormant low value* - two groups with different budgets and different actions. A statistical criterion narrows the choice; business utility decides it. The sweep is plotted rather than hidden so the trade-off is auditable.
+
+Cluster names are **derived from centroid positions**, not hard-coded to cluster numbers. K-means label ordering is arbitrary, so a hard-coded mapping would silently reattach the wrong name if the seed or the data changed.
+
+### Validating a segmentation
+
+Both are scored against the forward-looking churn label, which neither ever sees. A segmentation that does not separate customers on future behaviour is decoration.
+
+| | Churn spread (best vs worst segment) | chi-square |
+|---|---|---|
+| RFM | 59.2pp | 895.3, p < 0.001 |
+| K-means (k=4) | 58.7pp | 753.0, p < 0.001 |
+
+---
+
+## 9. Cohort retention
+
+The retention triangle answers a question the churn model cannot: is this a retention problem or an acquisition problem? The model sees one snapshot; cohorts see the whole history.
+
+Two censoring problems are handled explicitly.
+
+**Right-censoring.** A cohort acquired in November 2011 has no observable month 3, because the data ends in December 2011. `unstack(fill_value=0)` would fill those cells with 0% - reporting "nobody came back" where the truth is "nobody has been given the chance to". Every unobservable cell is masked to NaN, excluded from averages, and left blank on the heatmap. `test_fixture_cohort_table_masks_unobservable_months` asserts this cell by cell.
+
+Each offset is therefore averaged over a different number of cohorts (24 at month 1, 13 at month 12), so **columns are not strictly comparable to each other**.
+
+**Left-truncation.** The December 2009 cohort retains far better than any later one (35.3% at month 1 against a 21.2% average). It is not a better cohort - it absorbs every customer already active when the dataset begins, so it is a survivor pool rather than an acquisition cohort. Flagged wherever the chart appears rather than quietly driving a conclusion.
+
+---
+
+## 10. From prediction to experiment
+
+The model is predictive. The campaign claim is causal, and no amount of held-out accuracy establishes it: the £52,213 figure rests on an assumed 10% save rate, which is doing more work than the model.
+
+`docs/EXPERIMENT_DESIGN.md` specifies the RCT that would replace the assumption, and `src/experiment.py` sizes it from the actual customer base. The result is uncomfortable and worth stating: the eligible population of 2,937 supports a minimum detectable effect of **5.1pp**, while real retention campaigns typically move retention by 2-5pp. A single test would be underpowered for the effect it is looking for.
+
+Sample-size formulas are hand-written and verified against `statsmodels.stats.power` in the test suite, because a power analysis nobody checked is a number rather than an argument.
+
+---
+
+## 11. Known limitations
 
 | Limitation | Effect |
 |---|---|

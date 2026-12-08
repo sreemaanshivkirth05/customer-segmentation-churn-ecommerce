@@ -1,0 +1,45 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ruff
+
+      - name: Lint
+        run: ruff check src tests scripts
+
+      # Runs against the committed synthetic fixture, so the leakage guards,
+      # the cleaning rules and the cohort censoring logic are checked on
+      # every push without needing the 97 MB source dataset.
+      - name: Run tests
+        run: pytest -q --maxfail=1
+
+      - name: Confirm the fixture is reproducible
+        run: |
+          python scripts/make_fixture.py
+          git diff --exit-code -- tests/fixtures/ \
+            || (echo "::error::make_fixture.py no longer reproduces the committed fixture" && exit 1)

@@ -130,7 +130,7 @@ def confusion(y_test, y_score, path, threshold: float = 0.5):
     return _save(fig, path)
 
 
-def importance_chart(importance: "object", value_col: str, path, title: str):
+def importance_chart(importance: object, value_col: str, path, title: str):
     data = importance.head(12).iloc[::-1]
     fig, ax = plt.subplots(figsize=(7.5, 5))
     ax.barh(data["feature"], data[value_col], color=SERIES[0], height=0.68)
@@ -196,4 +196,136 @@ def risk_value_chart(risk_value, path):
                 xy=(0, pct.iloc[0]), xytext=(1.1, max(pct) * 0.62),
                 color=INK, fontsize=9,
                 arrowprops=dict(arrowstyle="->", color=INK_SOFT, linewidth=1))
+    return _save(fig, path)
+
+
+def cohort_heatmap(retention, path, max_offset: int = 12):
+    """
+    Retention triangle. One sequential hue, light to dark - magnitude, not
+    identity. Unobservable cells (cohort too young to have reached that
+    month) are left blank rather than shaded as zero.
+    """
+    import matplotlib.colors as mcolors
+
+    data = retention.iloc[:, 1 : max_offset + 1]  # drop month 0, always 100%
+    cmap = mcolors.LinearSegmentedColormap.from_list("seq", SEQ)
+    cmap.set_bad(color="#f4f5f7")
+
+    fig, ax = plt.subplots(figsize=(11, 7.4))
+    masked = np.ma.masked_invalid(data.to_numpy(dtype=float))
+    mesh = ax.imshow(masked, cmap=cmap, aspect="auto", vmin=0,
+                     vmax=np.nanpercentile(data.to_numpy(dtype=float), 97))
+
+    ax.set_xticks(range(data.shape[1]))
+    ax.set_xticklabels(data.columns, fontsize=9)
+    ax.set_yticks(range(data.shape[0]))
+    ax.set_yticklabels(data.index, fontsize=8.5)
+
+    for i in range(data.shape[0]):
+        for j in range(data.shape[1]):
+            value = data.iloc[i, j]
+            if np.isnan(value):
+                continue
+            shade = masked[i, j] / (mesh.get_clim()[1] or 1)
+            ax.text(j, i, f"{value:.0f}", ha="center", va="center", fontsize=7.6,
+                    color=SURFACE if shade > 0.6 else INK)
+
+    ax.set_title("Monthly cohort retention — % of each cohort still buying",
+                 color=INK, fontsize=12, fontweight="bold", loc="left", pad=12)
+    ax.set_xlabel("Months after first purchase", color=INK_SOFT, fontsize=10)
+    ax.set_ylabel("Acquisition cohort", color=INK_SOFT, fontsize=10)
+    ax.tick_params(colors=INK_SOFT, length=0)
+    for side in ax.spines.values():
+        side.set_visible(False)
+    ax.grid(False)
+    bar = fig.colorbar(mesh, ax=ax, shrink=0.72, pad=0.02)
+    bar.set_label("% retained", color=INK_SOFT, fontsize=9)
+    bar.ax.tick_params(colors=INK_SOFT, labelsize=8)
+    bar.outline.set_visible(False)
+    return _save(fig, path)
+
+
+def k_selection_chart(sweep, chosen_k: int, path):
+    """
+    Silhouette and inertia side by side. Two different measures on two
+    different scales, so two panels - never one chart with two y-axes.
+    """
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+
+    ax = axes[0]
+    ax.plot(sweep["k"], sweep["silhouette"], color=SERIES[0], linewidth=2,
+            marker="o", markersize=6, label="Silhouette")
+    best = sweep.loc[sweep["silhouette"].idxmax()]
+    ax.scatter([chosen_k], [sweep.loc[sweep["k"] == chosen_k, "silhouette"].iloc[0]],
+               s=150, facecolor="none", edgecolor=SERIES[1], linewidth=2.2, zorder=5)
+    ax.annotate(f"k={chosen_k} chosen", xy=(chosen_k, sweep.loc[sweep["k"] == chosen_k, "silhouette"].iloc[0]),
+                xytext=(chosen_k + 0.5, sweep["silhouette"].max() * 0.98),
+                color=INK, fontsize=9,
+                arrowprops=dict(arrowstyle="->", color=INK_SOFT, linewidth=1))
+    ax.annotate(f"peak at k={int(best['k'])}", xy=(best["k"], best["silhouette"]),
+                xytext=(best["k"] + 0.4, best["silhouette"] - 0.018),
+                color=INK_SOFT, fontsize=8.5)
+    _style(ax, "Silhouette score by k", "Number of clusters", "Silhouette")
+    ax.legend(frameon=False, labelcolor=INK, fontsize=9)
+
+    ax = axes[1]
+    ax.plot(sweep["k"], sweep["inertia"] / 1000, color=SERIES[2], linewidth=2,
+            marker="o", markersize=6, label="Inertia")
+    _style(ax, "Within-cluster sum of squares (elbow)", "Number of clusters",
+           "Inertia (thousands)")
+    ax.legend(frameon=False, labelcolor=INK, fontsize=9)
+    return _save(fig, path)
+
+
+def segment_bubble(profile, segment_column, path, title):
+    """
+    Churn rate against share of revenue, bubble area = customer count.
+
+    Every bubble is directly labelled, so identity is carried by the label,
+    not by colour - which means one hue is correct here. Six cycled
+    categorical hues would imply six categories that need telling apart by
+    colour, and would repeat after three.
+    """
+    fig, ax = plt.subplots(figsize=(9.2, 5.8))
+    profile = profile.reset_index(drop=True)
+    sizes = profile["customers"] / profile["customers"].max() * 1500 + 110
+    worst = profile["revenue_at_risk"].idxmax()
+
+    for i, row in profile.iterrows():
+        ax.scatter(row["churn_rate"] * 100, row["pct_of_revenue"],
+                   s=sizes.iloc[i],
+                   color=SERIES[1] if i == worst else SERIES[0],
+                   alpha=0.78, edgecolor=SURFACE, linewidth=2, zorder=3)
+        ax.annotate(f"{row[segment_column]}\n{int(row['customers']):,} customers",
+                    xy=(row["churn_rate"] * 100, row["pct_of_revenue"]),
+                    xytext=(0, sizes.iloc[i] ** 0.5 / 2 + 7),
+                    textcoords="offset points", ha="center", va="bottom",
+                    color=INK, fontsize=8.6, zorder=4)
+
+    _style(ax, title, "Churn rate (%)", "Share of total revenue (%)")
+    ax.grid(True, color=GRID, linewidth=0.8)
+    span = profile["churn_rate"].max() * 100 - profile["churn_rate"].min() * 100
+    ax.set_xlim(profile["churn_rate"].min() * 100 - span * 0.28,
+                profile["churn_rate"].max() * 100 + span * 0.28)
+    ax.set_ylim(-6, profile["pct_of_revenue"].max() * 1.42)
+    ax.text(0.015, 0.975,
+            "Bubble area = number of customers\nHighlighted: largest expected revenue at risk",
+            transform=ax.transAxes, va="top", color=INK_SOFT, fontsize=8.4)
+    return _save(fig, path)
+
+
+def segment_revenue_at_risk(profile, segment_column, path):
+    """Expected revenue at risk per segment — where to spend the budget."""
+    data = profile.sort_values("revenue_at_risk")
+    fig, ax = plt.subplots(figsize=(8.6, 4.6))
+    bars = ax.barh(data[segment_column], data["revenue_at_risk"] / 1000,
+                   color=SERIES[0], height=0.66)
+    bars[-1].set_color(SERIES[1])
+    for y, v in enumerate(data["revenue_at_risk"] / 1000):
+        ax.text(v + data["revenue_at_risk"].max() / 1000 * 0.015, y,
+                f"£{v:,.0f}k", va="center", color=INK, fontsize=9)
+    _style(ax, "Expected revenue at risk, by segment",
+           "Expected 6-month revenue × churn rate (£ thousands)", "")
+    ax.grid(True, color=GRID, linewidth=0.8, axis="x")
+    ax.set_xlim(0, (data["revenue_at_risk"].max() / 1000) * 1.2)
     return _save(fig, path)

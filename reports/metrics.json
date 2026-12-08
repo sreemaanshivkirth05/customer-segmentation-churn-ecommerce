@@ -100,6 +100,89 @@
       "vs_best_pct": 100.0
     }
   ],
+  "segmentation": {
+    "kmeans_k": 4,
+    "rfm": {
+      "segments": 6,
+      "lowest_churn_segment": "Champions",
+      "lowest_churn_rate": 0.1129,
+      "highest_churn_segment": "Hibernating",
+      "highest_churn_rate": 0.7049,
+      "spread_pct_points": 59.1922,
+      "chi2": 895.3472,
+      "p_value": 0.0
+    },
+    "kmeans": {
+      "segments": 4,
+      "lowest_churn_segment": "Core regulars",
+      "lowest_churn_rate": 0.0897,
+      "highest_churn_segment": "Dormant low value",
+      "highest_churn_rate": 0.6772,
+      "spread_pct_points": 58.7439,
+      "chi2": 752.9641,
+      "p_value": 0.0
+    },
+    "personas": [
+      {
+        "persona": "Lapsing high value",
+        "customers": 1647,
+        "churn_rate": 0.397,
+        "pct_of_revenue": 23.851,
+        "revenue_at_risk": 504121.184
+      },
+      {
+        "persona": "Core regulars",
+        "customers": 858,
+        "churn_rate": 0.09,
+        "pct_of_revenue": 69.184,
+        "revenue_at_risk": 272443.063
+      },
+      {
+        "persona": "Dormant low value",
+        "customers": 1363,
+        "churn_rate": 0.677,
+        "pct_of_revenue": 4.816,
+        "revenue_at_risk": 244613.951
+      },
+      {
+        "persona": "Recent light buyers",
+        "customers": 467,
+        "churn_rate": 0.443,
+        "pct_of_revenue": 2.149,
+        "revenue_at_risk": 110274.807
+      }
+    ]
+  },
+  "cohort_retention": [
+    {
+      "months_after_first_purchase": 1,
+      "cohorts_observed": 24,
+      "avg_retention_pct": 21.2,
+      "best_cohort": "2009-12",
+      "best_cohort_pct": 35.3
+    },
+    {
+      "months_after_first_purchase": 3,
+      "cohorts_observed": 22,
+      "avg_retention_pct": 21.6,
+      "best_cohort": "2009-12",
+      "best_cohort_pct": 42.5
+    },
+    {
+      "months_after_first_purchase": 6,
+      "cohorts_observed": 19,
+      "avg_retention_pct": 17.8,
+      "best_cohort": "2009-12",
+      "best_cohort_pct": 37.7
+    },
+    {
+      "months_after_first_purchase": 12,
+      "cohorts_observed": 13,
+      "avg_retention_pct": 18.2,
+      "best_cohort": "2009-12",
+      "best_cohort_pct": 37.6
+    }
+  ],
   "churners_reached_at_30pct": 49.9,
   "campaign_best_roi_depth": {
     "targeted_pct": 0.7,
