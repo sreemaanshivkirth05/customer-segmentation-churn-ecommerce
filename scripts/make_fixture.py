@@ -16,6 +16,9 @@ anywhere in this project comes from it.
 
 from __future__ import annotations
 
+import argparse
+import io
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -29,7 +32,7 @@ END = pd.Timestamp("2011-12-09")
 SEED = 7
 
 
-def main() -> int:
+def generate() -> pd.DataFrame:
     rng = np.random.default_rng(SEED)
     n_customers = 400
     rows = []
@@ -84,6 +87,38 @@ def main() -> int:
                     ignore_index=True)
     out = out.sort_values("invoice_date").reset_index(drop=True)
     out["customer_id"] = out["customer_id"].astype("Int64")
+    return out
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify the committed fixture matches what this script generates, "
+             "without rewriting it. Compares decompressed CONTENT, not gzip "
+             "bytes - the gzip container varies with the zlib build, so a byte "
+             "comparison fails across Python versions for no real reason.",
+    )
+    args = parser.parse_args()
+
+    out = generate()
+
+    if args.check:
+        if not TARGET.exists():
+            print(f"{TARGET} is missing", file=sys.stderr)
+            return 1
+        committed = pd.read_csv(TARGET)
+        fresh = pd.read_csv(io.BytesIO(out.to_csv(index=False,
+                                                  date_format="%Y-%m-%d %H:%M:%S").encode()))
+        try:
+            pd.testing.assert_frame_equal(committed, fresh)
+        except AssertionError as exc:
+            print("fixture does not match make_fixture.py output:", file=sys.stderr)
+            print(exc, file=sys.stderr)
+            return 1
+        print(f"fixture matches make_fixture.py output ({len(committed):,} rows)")
+        return 0
 
     TARGET.parent.mkdir(parents=True, exist_ok=True)
     # mtime=0 so the gzip header carries no timestamp and the file is

@@ -38,8 +38,8 @@ jobs:
       - name: Run tests
         run: pytest -q --maxfail=1
 
-      - name: Confirm the fixture is reproducible
-        run: |
-          python scripts/make_fixture.py
-          git diff --exit-code -- tests/fixtures/ \
-            || (echo "::error::make_fixture.py no longer reproduces the committed fixture" && exit 1)
+      # Content comparison, not a byte comparison: the gzip container varies
+      # with the zlib build, so comparing bytes fails across Python versions
+      # for reasons that have nothing to do with the data.
+      - name: Confirm the fixture matches its generator
+        run: python scripts/make_fixture.py --check
