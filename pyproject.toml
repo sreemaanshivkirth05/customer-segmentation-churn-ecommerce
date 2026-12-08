@@ -20,6 +20,9 @@ ignore = [
 "tests/*" = ["B018"]
 
 [tool.pytest.ini_options]
+# Put the repo root on sys.path so `pytest` works the same as
+# `python -m pytest`. Without this, bare `pytest` cannot import `src`.
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-q"
 filterwarnings = ["ignore::FutureWarning", "ignore::UserWarning"]

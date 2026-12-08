@@ -27,6 +27,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+        # Turns Pages on automatically the first time this runs. If the token
+        # is not permitted to, enable it once by hand:
+        # Settings -> Pages -> Source: GitHub Actions.
+        with:
+          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dashboard
